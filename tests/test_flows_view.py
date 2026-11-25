@@ -6,7 +6,7 @@ from base import FlowTest, FlowStep
 from seedsigner.gui.screens.screen import RET_CODE__POWER_BUTTON
 from seedsigner.hardware.camera import CameraConnectionError
 from seedsigner.models.settings import Settings
-from seedsigner.views.scan_views import ScanView
+from seedsigner.views.scan_views import ScanMenuView, ScanView
 from seedsigner.views.tools_views import ToolsCalcFinalWordNumWordsView, ToolsMenuView
 from seedsigner.views.view import CameraConnectionErrorView, MainMenuView, NotYetImplementedView, PowerOptionsView, PowerOffView, RestartView, UnhandledExceptionView, View
 
@@ -78,6 +78,7 @@ class TestViewFlows(FlowTest):
 
             self.run_sequence([
                 FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+                FlowStep(ScanMenuView, button_data_selection=ScanMenuView.SCAN_SEEDQR),
                 FlowStep(ScanView),
                 FlowStep(UnhandledExceptionView, is_redirect=True),
                 FlowStep(CameraConnectionErrorView),

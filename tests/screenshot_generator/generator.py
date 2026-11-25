@@ -373,6 +373,7 @@ def generate_screenshots(locale):
                 ScreenshotConfig(OpeningSplashView, dict(force_partner_logos=False), screenshot_name="OpeningSplashView_no_partner_logos", mock_context_manager=mock_version_to_most_recent_release),
                 ScreenshotConfig(OpeningSplashView, dict(force_partner_logos=True),  screenshot_name="OpeningSplashView_current_git_state"),
                 ScreenshotConfig(MainMenuView),
+                ScreenshotConfig(scan_views.ScanMenuView),
                 ScreenshotConfig(MainMenuView, screenshot_name='MainMenuView_SDCardStateChangeToast_removed',  toast_thread=SDCardStateChangeToastManagerThread(action=MicroSD.ACTION__REMOVED, activation_delay=0, duration=0)),
                 ScreenshotConfig(MainMenuView, screenshot_name='MainMenuView_SDCardStateChangeToast_inserted', toast_thread=SDCardStateChangeToastManagerThread(action=MicroSD.ACTION__INSERTED, activation_delay=0, duration=0)),
                 ScreenshotConfig(MainMenuView, screenshot_name='MainMenuView_RemoveSDCardToast',               toast_thread=RemoveSDCardToastManagerThread(activation_delay=0, duration=0)),
@@ -434,6 +435,17 @@ def generate_screenshots(locale):
                 ScreenshotConfig(seed_views.SeedTranscribeSeedQRConfirmWrongSeedView),
                 ScreenshotConfig(seed_views.SeedTranscribeSeedQRConfirmInvalidQRView),
                 ScreenshotConfig(seed_views.SeedTranscribeSeedQRConfirmSuccessView, dict(seed=seed_12)),
+
+                ScreenshotConfig(seed_views.SeedBackupView,  dict(seed=seed_24), screenshot_name="SeedBackupView_24"),
+                ScreenshotConfig(seed_views.SeedTranscribeDotMapWholeView, dict(seed=seed_24), screenshot_name="SeedTranscribeDotMapWholeView_24"),
+                ScreenshotConfig(seed_views.SeedTranscribeDotMapWholeView, dict(seed=seed_12), screenshot_name="SeedTranscribeDotMapWholeView_12"),
+                ScreenshotConfig(seed_views.SeedTranscribeDotMapZoomedInView, dict(seed=seed_24), screenshot_name="SeedTranscribeDotMapZoomedInView_24_zone1"),
+                ScreenshotConfig(seed_views.SeedTranscribeDotMapZoomedInView, dict(seed=seed_24, initial_zone=3), screenshot_name="SeedTranscribeDotMapZoomedInView_24_zone4"),
+                ScreenshotConfig(seed_views.SeedTranscribeDotMapZoomedInView, dict(seed=seed_12, initial_zone=2), screenshot_name="SeedTranscribeDotMapZoomedInView_12_zone3"),
+                ScreenshotConfig(seed_views.SeedTranscribeDotMapConfirmPromptView, dict(seed=seed_24)),
+                ScreenshotConfig(seed_views.SeedTranscribeDotMapConfirmWrongSeedView),
+                ScreenshotConfig(seed_views.SeedTranscribeDotMapConfirmInvalidView),
+                ScreenshotConfig(seed_views.SeedTranscribeDotMapConfirmSuccessView, dict(seed=seed_24)),
 
                 # Screenshot can't render live preview screens
                 # ScreenshotConfig(seed_views.SeedTranscribeSeedQRConfirmScanView, dict(seed=seed_12)),
@@ -527,7 +539,8 @@ def generate_screenshots(locale):
                 ScreenshotConfig(CameraConnectionErrorView),
                 ScreenshotConfig(NetworkMismatchErrorView, dict(derivation_path="m/84'/1'/0'")),
                 ScreenshotConfig(OptionDisabledView,       dict(settings_attr=SettingsConstants.SETTING__MESSAGE_SIGNING)),
-                ScreenshotConfig(scan_views.ScanInvalidQRTypeView)
+                ScreenshotConfig(scan_views.ScanInvalidQRTypeView),
+                ScreenshotConfig(scan_views.ScanDotMapInvalidView),
             ]
         }
 

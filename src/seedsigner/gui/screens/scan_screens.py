@@ -264,3 +264,185 @@ class ScanScreen(BaseScreen):
                     self.camera.stop_video_stream_mode()
                     return False
 
+
+
+
+def upright_frame(frame, rotation_degrees: int) -> Image.Image:
+    """
+    Camera frame (RGB ndarray or PIL image) turned counter-clockwise by a
+    multiple of 90 degrees, without cropping. `Camera.read_video_stream`
+    crops non-square frames when it rotates them, so the Dot Map scanner,
+    which uses a 4:3 frame, rotates them itself.
+    """
+    img = frame if isinstance(frame, Image.Image) else Image.fromarray(frame)
+    k = (rotation_degrees // 90) % 4
+    if k:
+        img = img.transpose({1: Image.Transpose.ROTATE_90,
+                             2: Image.Transpose.ROTATE_180,
+                             3: Image.Transpose.ROTATE_270}[k])
+    return img
+
+
+
+@dataclass
+class DotMapOverlay:
+    """What the live preview draws over the camera image (shared between threads)."""
+    corners: list = None        # grid outline in upright-frame pixel coords
+    frame_size: tuple = None    # (width, height) of the upright frame
+    status: str = None          # None = show the instructions
+    color: str = None
+
+
+
+def render_dot_map_preview(frame: Image.Image, overlay: DotMapOverlay, canvas_width: int,
+                           canvas_height: int, instructions_text: str) -> Image.Image:
+    """
+    The whole camera frame scaled to fit the screen (so the user sees exactly
+    what is being read), the detected grid outline, and a status line.
+    """
+    scale = min(canvas_width / frame.width, canvas_height / frame.height)
+    w, h = max(1, int(frame.width * scale)), max(1, int(frame.height * scale))
+    x0, y0 = (canvas_width - w) // 2, (canvas_height - h) // 2
+    canvas = Image.new("RGB", (canvas_width, canvas_height), GUIConstants.BACKGROUND_COLOR)
+    canvas.paste(frame.convert("RGB").resize((w, h), Image.Resampling.NEAREST), (x0, y0))
+    draw = ImageDraw.Draw(canvas)
+
+    if overlay.corners and overlay.frame_size:
+        s = min(canvas_width / overlay.frame_size[0], canvas_height / overlay.frame_size[1])
+        ox = (canvas_width - overlay.frame_size[0] * s) / 2
+        oy = (canvas_height - overlay.frame_size[1] * s) / 2
+        pts = [(ox + x * s, oy + y * s) for x, y in overlay.corners]
+        draw.line(pts + [pts[0]], fill=overlay.color or GUIConstants.ACCENT_COLOR, width=3)
+
+    font = Fonts.get_font(GUIConstants.get_body_font_name(), GUIConstants.get_button_font_size())
+    text = overlay.status or instructions_text
+    xy = (int(canvas_width / 2), canvas_height - GUIConstants.EDGE_PADDING)
+    draw.text((xy[0] + 2, xy[1] + 2), text, fill="black", font=font, anchor="ms")
+    draw.text(xy, text, fill=overlay.color if overlay.status else GUIConstants.BODY_FONT_COLOR,
+              font=font, anchor="ms")
+    return canvas
+
+
+
+@dataclass
+class DotMapScanScreen(BaseScreen):
+    """
+    Live camera preview that reads a Dot Map (a grid of black/white dots, one
+    row per BIP-39 word).
+
+    The grid is located with `seedsigner.helpers.gridreader` (numpy + OpenCV,
+    imported only here). Each read is checked against the BIP-39 checksum, as
+    read and then turned upside down (see `DotMapScanTracker`).
+
+    Returns a `DotMapDecodeResult` (valid, or invalid when the checksum fails
+    either way up), or None if the user pressed back.
+    """
+    instructions_text: str = None
+    wordlist: list = None
+    row_counts: tuple = None
+    resolution: tuple[int,int] = (640, 480)
+    framerate: int = 8
+
+    def __post_init__(self):
+        from seedsigner.hardware.camera import Camera
+        from seedsigner.models.dot_map import SUPPORTED_ROW_COUNTS
+
+        super().__post_init__()
+        self.instructions_text = "< " + _("back") + "  |  " + _(self.instructions_text)
+        self.row_counts = self.row_counts or SUPPORTED_ROW_COUNTS
+        self.overlay = DotMapOverlay()
+
+        self.camera = Camera.get_instance()
+        self.camera.start_video_stream_mode(resolution=self.resolution, framerate=self.framerate, format="rgb")
+        self.threads.append(DotMapScanScreen.LivePreviewThread(
+            camera=self.camera,
+            renderer=self.renderer,
+            overlay=self.overlay,
+            instructions_text=self.instructions_text,
+        ))
+
+
+    @property
+    def rotation(self) -> int:
+        # Same orientation SeedSigner uses for its QR preview, incl. the user's
+        # camera rotation setting.
+        return 90 + (self.camera._camera_rotation or 0)
+
+
+    class LivePreviewThread(BaseThread):
+        def __init__(self, camera, renderer: renderer.Renderer, overlay: DotMapOverlay, instructions_text: str):
+            self.camera = camera
+            self.renderer = renderer
+            self.overlay = overlay
+            self.instructions_text = instructions_text
+            super().__init__()
+
+
+        def run(self):
+            last = None
+            while self.keep_running:
+                frame = self.camera.read_video_stream()
+                if frame is None or frame is last:
+                    time.sleep(0.02)
+                    if self.camera._video_stream is None:
+                        break
+                    continue
+                last = frame
+                rotation = 90 + (self.camera._camera_rotation or 0)
+                image = render_dot_map_preview(
+                    upright_frame(frame, rotation), self.overlay,
+                    self.renderer.canvas_width, self.renderer.canvas_height,
+                    self.instructions_text)
+                with self.renderer.lock:
+                    self.renderer.show_image(image, show_direct=True)
+
+
+    def _run(self):
+        import numpy as np
+        from seedsigner.hardware.buttons import HardwareButtonsConstants
+        from seedsigner.helpers.gridreader import DetectorConfig, detect_grid
+        from seedsigner.models.dot_map import DotMapScanTracker
+
+        config = DetectorConfig(rows=tuple(self.row_counts))
+        tracker = DotMapScanTracker(wordlist=self.wordlist)
+        last = None
+        try:
+            while True:
+                if (self.hw_inputs.check_for_low(HardwareButtonsConstants.KEY_RIGHT)
+                        or self.hw_inputs.check_for_low(HardwareButtonsConstants.KEY_LEFT)):
+                    return None
+
+                frame = self.camera.read_video_stream()
+                if frame is None or frame is last:
+                    time.sleep(0.02)
+                    continue
+                last = frame
+                gray = np.asarray(upright_frame(frame, self.rotation).convert("L"))
+                grid = detect_grid(gray, config)
+                decision = tracker.add(grid.bits.tolist() if grid is not None else None)
+                self._update_overlay(grid, gray.shape, tracker)
+                if decision is not None:
+                    return decision
+        finally:
+            self.camera.stop_video_stream_mode()
+
+
+    def _update_overlay(self, grid, frame_shape, tracker):
+        if grid is None:
+            self.overlay.corners = None
+            self.overlay.status = None
+            return
+        import numpy as np
+        rows, cols = grid.bits.shape
+        pts = np.array([[-0.5, -0.5, 1], [cols - 0.5, -0.5, 1],
+                        [cols - 0.5, rows - 0.5, 1], [-0.5, rows - 0.5, 1]])
+        q = pts @ grid.homography.T
+        corners = [(float(x / w), float(y / w)) for x, y, w in q]
+        if tracker.last is not None and tracker.last.is_valid:
+            color, status = GUIConstants.SUCCESS_COLOR, _("Hold steady")
+        else:
+            color, status = GUIConstants.WARNING_COLOR, _("Checking dot map")
+        self.overlay.frame_size = (frame_shape[1], frame_shape[0])
+        self.overlay.corners = corners
+        self.overlay.color = color
+        self.overlay.status = status

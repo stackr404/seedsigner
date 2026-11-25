@@ -35,6 +35,7 @@ class TestPSBTFlows(FlowTest):
     
         self.run_sequence([
             FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+            FlowStep(scan_views.ScanMenuView, button_data_selection=scan_views.ScanMenuView.SCAN_SEEDQR),
             FlowStep(scan_views.ScanView, before_run=load_psbt_into_decoder),  # simulate read PSBT; ret val is ignored
             FlowStep(psbt_views.PSBTSelectSeedView, button_data_selection=psbt_views.PSBTSelectSeedView.SCAN_SEED),
             FlowStep(scan_views.ScanSeedQRView, before_run=load_seed_into_decoder),
@@ -55,6 +56,7 @@ class TestPSBTFlows(FlowTest):
         # previous flow left loaded in memory.
         self.run_sequence([
             FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+            FlowStep(scan_views.ScanMenuView, button_data_selection=scan_views.ScanMenuView.SCAN_SEEDQR),
             FlowStep(scan_views.ScanView, before_run=load_psbt_into_decoder),
             FlowStep(psbt_views.PSBTSelectSeedView, screen_return_value=0),
             FlowStep(psbt_views.PSBTOverviewView),
@@ -82,6 +84,7 @@ class TestPSBTFlows(FlowTest):
 
         self.run_sequence([
             FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+            FlowStep(scan_views.ScanMenuView, button_data_selection=scan_views.ScanMenuView.SCAN_SEEDQR),
             FlowStep(scan_views.ScanView, before_run=load_tampered_psbt_into_decoder),
             FlowStep(psbt_views.PSBTSelectSeedView, button_data_selection=psbt_views.PSBTSelectSeedView.SCAN_SEED),
             FlowStep(scan_views.ScanSeedQRView, before_run=load_seed_into_decoder),
@@ -107,6 +110,7 @@ class TestPSBTFlows(FlowTest):
 
         sequence = [
             FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+            FlowStep(scan_views.ScanMenuView, button_data_selection=scan_views.ScanMenuView.SCAN_SEEDQR),
             FlowStep(scan_views.ScanView, before_run=load_psbt_into_decoder),  # simulate read PSBT; ret val is ignored
             FlowStep(psbt_views.PSBTSelectSeedView, button_data_selection=psbt_views.PSBTSelectSeedView.TYPE_ELECTRUM),
             FlowStep(seed_views.SeedElectrumMnemonicStartView),
@@ -138,6 +142,7 @@ class TestPSBTFlows(FlowTest):
             
         self.run_sequence([
             FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+            FlowStep(scan_views.ScanMenuView, button_data_selection=scan_views.ScanMenuView.SCAN_SEEDQR),
             FlowStep(scan_views.ScanView, before_run=load_psbt_into_decoder),  # simulate read PSBT; ret val is ignored
             FlowStep(psbt_views.PSBTSelectSeedView, button_data_selection=psbt_views.PSBTSelectSeedView.SCAN_SEED),
             FlowStep(scan_views.ScanSeedQRView, before_run=load_seed_into_decoder),
@@ -189,6 +194,7 @@ class TestPSBTFlows(FlowTest):
 
         self.run_sequence([
             FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+            FlowStep(scan_views.ScanMenuView, button_data_selection=scan_views.ScanMenuView.SCAN_SEEDQR),
             FlowStep(scan_views.ScanView, before_run=load_psbt_into_decoder),  # simulate read PSBT; ret val is ignored
             FlowStep(psbt_views.PSBTSelectSeedView, button_data_selection=psbt_views.PSBTSelectSeedView.SCAN_SEED),
             FlowStep(scan_views.ScanSeedQRView, before_run=load_seed_into_decoder),

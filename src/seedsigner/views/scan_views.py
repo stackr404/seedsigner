@@ -5,9 +5,53 @@ from gettext import gettext as _
 from seedsigner.helpers.l10n import mark_for_translation as _mft
 from seedsigner.models.settings import SettingsConstants
 from seedsigner.views.view import BackStackView, ErrorView, MainMenuView, NotYetImplementedView, View, Destination
+from seedsigner.gui.components import FontAwesomeIconConstants, SeedSignerIconConstants
+from seedsigner.gui.screens import RET_CODE__BACK_BUTTON, ButtonListScreen
 from seedsigner.gui.screens.screen import ButtonOption
 
 logger = logging.getLogger(__name__)
+
+
+
+class ScanMenuView(View):
+    """
+    Home -> Scan: choose between the camera QR scanner and the Dot Map scanner.
+    """
+    SCAN_SEEDQR = ButtonOption("Scan SeedQR", SeedSignerIconConstants.QRCODE)
+    SCAN_DOT_MAP = ButtonOption("Scan Dot Map", FontAwesomeIconConstants.BRAILLE)
+
+    def run(self):
+        button_data = [self.SCAN_SEEDQR, self.SCAN_DOT_MAP]
+        selected_menu_num = self.run_screen(
+            ButtonListScreen,
+            title=_("Scan"),
+            button_data=button_data,
+            is_button_text_centered=False,
+        )
+
+        if selected_menu_num == RET_CODE__BACK_BUTTON:
+            return Destination(BackStackView)
+
+        if button_data[selected_menu_num] == self.SCAN_SEEDQR:
+            # The general QR scanner: SeedQRs, but also PSBTs, descriptors, etc.
+            return Destination(ScanView)
+
+        elif button_data[selected_menu_num] == self.SCAN_DOT_MAP:
+            return Destination(ScanDotMapView)
+
+
+
+def load_scanned_seed(view: View, mnemonic: list, wordlist_language_code: str) -> Destination:
+    """Make a scanned mnemonic the pending seed and continue as for a SeedQR."""
+    from seedsigner.models.seed import Seed
+    from .seed_views import SeedAddPassphraseView, SeedFinalizeView
+
+    view.controller.storage.set_pending_seed(
+        Seed(mnemonic=mnemonic, wordlist_language_code=wordlist_language_code)
+    )
+    if view.settings.get_value(SettingsConstants.SETTING__PASSPHRASE) == SettingsConstants.OPTION__REQUIRED:
+        return Destination(SeedAddPassphraseView)
+    return Destination(SeedFinalizeView)
 
 
 
@@ -78,16 +122,7 @@ class ScanView(View):
                 else:
                     # Found a valid mnemonic seed! All new seeds should be considered
                     #   pending (might set a passphrase, SeedXOR, etc) until finalized.
-                    from seedsigner.models.seed import Seed
-                    from .seed_views import SeedFinalizeView
-                    self.controller.storage.set_pending_seed(
-                        Seed(mnemonic=seed_mnemonic, wordlist_language_code=self.wordlist_language_code)
-                    )
-                    if self.settings.get_value(SettingsConstants.SETTING__PASSPHRASE) == SettingsConstants.OPTION__REQUIRED:
-                        from seedsigner.views.seed_views import SeedAddPassphraseView
-                        return Destination(SeedAddPassphraseView)
-                    else:
-                        return Destination(SeedFinalizeView)
+                    return load_scanned_seed(self, seed_mnemonic, self.wordlist_language_code)
             
             elif self.decoder.is_psbt:
                 from seedsigner.views.psbt_views import PSBTSelectSeedView
@@ -227,3 +262,63 @@ class ScanInvalidQRTypeView(View):
         )
 
         return Destination(MainMenuView, clear_history=True)
+
+
+
+class ScanDotMapView(View):
+    """
+    Scan a Dot Map: 24 (or 12) rows of 11 dots, one row per BIP-39 word.
+
+    The checksum in the last row is checked as read; if it fails, the grid is
+    turned upside down and checked again, in case the card is held the wrong
+    way around.
+    """
+    instructions_text = _mft("Scan Dot Map")
+
+    def __init__(self):
+        super().__init__()
+        from seedsigner.models.seed import Seed
+        self.wordlist_language_code = self.settings.get_value(SettingsConstants.SETTING__WORDLIST_LANGUAGE)
+        self.wordlist = Seed.get_wordlist(self.wordlist_language_code)
+
+
+    def run(self):
+        from seedsigner.gui.screens.scan_screens import DotMapScanScreen
+
+        result = self.run_screen(
+            DotMapScanScreen,
+            instructions_text=self.instructions_text,
+            wordlist=self.wordlist,
+        )
+        self.controller.reset_screensaver_timeout()
+
+        if not result:
+            # Back button
+            return Destination(BackStackView)
+
+        if not result.is_valid:
+            return Destination(ScanDotMapInvalidView, skip_current_view=True)
+
+        if result.was_upside_down:
+            logger.info("Dot Map was read upside down; using the rotated reading")
+        return load_scanned_seed(self, result.mnemonic, self.wordlist_language_code)
+
+
+
+class ScanDotMapInvalidView(View):
+    """A grid was read consistently but fails the BIP-39 checksum either way up."""
+    SCAN_AGAIN = ButtonOption("Scan again")
+
+    def run(self):
+        from seedsigner.gui.screens import WarningScreen
+
+        selected = self.run_screen(
+            WarningScreen,
+            title=_("Dot Map"),
+            status_headline=_("Invalid checksum"),
+            text=_("These dots are not a valid seed, either way up. Check them and scan again."),
+            button_data=[self.SCAN_AGAIN],
+        )
+        if selected == RET_CODE__BACK_BUTTON:
+            return Destination(BackStackView)
+        return Destination(ScanDotMapView, skip_current_view=True)

@@ -1675,3 +1675,212 @@ class SeedSignMessageConfirmAddressScreen(ButtonListScreen):
             screen_y=derivation_path_display.screen_y + derivation_path_display.height + 2*GUIConstants.COMPONENT_PADDING,
         )
         self.components.append(address_display)
+
+
+
+"""****************************************************************************
+    Dot Map transcription
+****************************************************************************"""
+DOT_MAP_CARD_COLOR = "#FFFFFF"
+DOT_MAP_EMPTY_DOT_OUTLINE = "#999999"
+
+
+def render_dot_map(rows: List[List[int]], pitch: float, padding: int = None,
+                   empty_outline_width: int = 1) -> Image.Image:
+    """
+    The dot map as a white card: a black dot for each 1, an empty circle for
+    each 0. `pitch` is the distance between dot centres in pixels.
+    """
+    num_rows, num_cols = len(rows), len(rows[0])
+    if padding is None:
+        padding = max(2, int(pitch / 2))
+    width = int(num_cols * pitch + 2 * padding)
+    height = int(num_rows * pitch + 2 * padding)
+    image = Image.new("RGB", (width, height), DOT_MAP_CARD_COLOR)
+    draw = ImageDraw.Draw(image)
+    radius = pitch * 0.38
+    for r, row in enumerate(rows):
+        for c, bit in enumerate(row):
+            cx = padding + (c + 0.5) * pitch
+            cy = padding + (r + 0.5) * pitch
+            box = (cx - radius, cy - radius, cx + radius, cy + radius)
+            if bit:
+                draw.ellipse(box, fill="black")
+            else:
+                draw.ellipse(box, outline=DOT_MAP_EMPTY_DOT_OUTLINE, width=empty_outline_width)
+    return image
+
+
+
+@dataclass
+class SeedTranscribeDotMapWholeScreen(WarningEdgesMixin, ButtonListScreen):
+    """The whole Dot Map, like the whole-QR step of Transcribe SeedQR."""
+    rows: List[List[int]] = None
+
+    def __post_init__(self):
+        self.title = _("Transcribe Dots")
+        self.button_data = [ButtonOption("Begin Dot Map")]
+        self.is_bottom_list = True
+        self.status_color = GUIConstants.DIRE_WARNING_COLOR
+        super().__post_init__()
+
+        available_height = self.buttons[0].screen_y - self.top_nav.height - GUIConstants.COMPONENT_PADDING
+        num_rows = len(self.rows)
+        pitch = available_height / (num_rows + 1)
+        image = render_dot_map(self.rows, pitch, padding=int(pitch / 2))
+        self.paste_images.append((image, (int((self.canvas_width - image.width) / 2), self.top_nav.height)))
+
+
+
+@dataclass
+class SeedTranscribeDotMapZoomedInScreen(BaseScreen):
+    """
+    The Dot Map enlarged, a few rows ("zone") at a time, for copying onto a
+    physical card. Joystick up/down moves between zones; any click exits.
+
+    The zoomed image pans vertically like the zoomed-in SeedQR. Row numbers
+    (= word numbers) are drawn beside each row; column numbers run along the
+    top of the highlighted zone.
+    """
+    rows: List[List[int]] = None
+    initial_zone: int = 0
+    rows_per_zone: int = 4
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.num_rows = len(self.rows)
+        self.num_cols = len(self.rows[0])
+        self.num_zones = math.ceil(self.num_rows / self.rows_per_zone)
+
+        # Horizontal layout: row-number column, then the dots.
+        self.label_width = 30
+        self.pitch = int((self.canvas_width - self.label_width - 4) / self.num_cols)   # 19 px on 240
+        self.zone_height = self.rows_per_zone * self.pitch
+        self.window_y = int((self.canvas_height - self.zone_height) / 2)
+        dots_x = self.label_width
+
+        # The tall image that is panned: blank padding above and below so the
+        # first and last zones can sit in the middle of the screen.
+        height = self.window_y + self.num_rows * self.pitch + self.canvas_height
+        self.image = Image.new("RGB", (self.canvas_width, height), GUIConstants.BACKGROUND_COLOR)
+        card = render_dot_map(self.rows, self.pitch, padding=0, empty_outline_width=2)
+        card_draw_bg = ImageDraw.Draw(self.image)
+        card_draw_bg.rectangle((dots_x - 3, self.window_y - 3,
+                                dots_x + card.width + 2, self.window_y + card.height + 2),
+                               fill=DOT_MAP_CARD_COLOR)
+        self.image.paste(card, (dots_x, self.window_y))
+
+        draw = ImageDraw.Draw(self.image)
+        # light separators between zones help keep your place
+        for z in range(1, self.num_zones):
+            y = self.window_y + z * self.zone_height
+            draw.line((dots_x, y, dots_x + card.width, y), fill="#CCCCCC", width=1)
+        label_font = Fonts.get_font(GUIConstants.FIXED_WIDTH_EMPHASIS_FONT_NAME, 16)
+        for r in range(self.num_rows):
+            draw.text((self.label_width - 6, self.window_y + (r + 0.5) * self.pitch),
+                      str(r + 1), fill=GUIConstants.BODY_FONT_COLOR, font=label_font, anchor="rm")
+        # The renderer alpha-composites the zone mask over crops of this image.
+        self.image = self.image.convert("RGBA")
+
+        # Semi-transparent mask with a clear window over the current zone.
+        self.zone_mask = Image.new("RGBA", (self.canvas_width, self.canvas_height), (0, 0, 0, 226))
+        mask_draw = ImageDraw.Draw(self.zone_mask)
+        mask_draw.rectangle((0, self.window_y, self.canvas_width, self.window_y + self.zone_height),
+                            fill=(255, 255, 255, 0), outline=GUIConstants.ACCENT_COLOR, width=1)
+
+        # Column numbers just above the window
+        col_font = Fonts.get_font(GUIConstants.FIXED_WIDTH_EMPHASIS_FONT_NAME, 13)
+        bar_h = 16
+        mask_draw.rectangle((dots_x - 3, self.window_y - bar_h, dots_x + card.width + 2, self.window_y - 1),
+                            fill=GUIConstants.ACCENT_COLOR)
+        for c in range(self.num_cols):
+            mask_draw.text((dots_x + (c + 0.5) * self.pitch, self.window_y - bar_h / 2),
+                           str(c + 1), fill=GUIConstants.BUTTON_SELECTED_FONT_COLOR, font=col_font, anchor="mm")
+
+        msg = _("click to exit")
+        font = Fonts.get_font(GUIConstants.get_body_font_name(), GUIConstants.get_body_font_size())
+        (left, top, right, bottom) = font.getbbox(msg, anchor="ls")
+        msg_height = -1 * top + GUIConstants.COMPONENT_PADDING
+        msg_width = right + 2 * GUIConstants.COMPONENT_PADDING
+        mask_draw.rectangle(
+            (int((self.canvas_width - msg_width) / 2), self.canvas_height - msg_height,
+             int((self.canvas_width + msg_width) / 2), self.canvas_height),
+            fill=GUIConstants.BACKGROUND_COLOR,
+        )
+        mask_draw.text((int(self.canvas_width / 2), self.canvas_height - int(GUIConstants.COMPONENT_PADDING / 2)),
+                       msg, fill=GUIConstants.BODY_FONT_COLOR, font=font, anchor="ms")
+
+
+    def zone_label_overlay(self) -> Image.Image:
+        """"Rows 5-8 of 24" at the top of the screen."""
+        overlay = Image.new("RGBA", (self.canvas_width, self.canvas_height), (255, 255, 255, 0))
+        draw = ImageDraw.Draw(overlay)
+        first = self.cur_zone * self.rows_per_zone + 1
+        last = min(first + self.rows_per_zone - 1, self.num_rows)
+        # TRANSLATOR_NOTE: Dot Map zoomed-in view; e.g. "Rows 5-8 of 24" (one row per seed word)
+        text = _("Rows {}-{} of {}").format(first, last, self.num_rows)
+        font = Fonts.get_font(GUIConstants.get_body_font_name(), GUIConstants.get_body_font_size())
+        draw.text((int(self.canvas_width / 2), GUIConstants.COMPONENT_PADDING), text,
+                  fill=GUIConstants.ACCENT_COLOR, font=font, anchor="mt")
+        if self.cur_zone > 0:
+            draw.text((self.canvas_width - GUIConstants.EDGE_PADDING, GUIConstants.COMPONENT_PADDING),
+                      FontAwesomeIconConstants.ANGLE_UP, fill=GUIConstants.BODY_FONT_COLOR,
+                      font=Fonts.get_font(GUIConstants.ICON_FONT_NAME__FONT_AWESOME, 18), anchor="rt")
+        if self.cur_zone < self.num_zones - 1:
+            draw.text((self.canvas_width - GUIConstants.EDGE_PADDING, self.canvas_height - GUIConstants.COMPONENT_PADDING),
+                      FontAwesomeIconConstants.ANGLE_DOWN, fill=GUIConstants.BODY_FONT_COLOR,
+                      font=Fonts.get_font(GUIConstants.ICON_FONT_NAME__FONT_AWESOME, 18), anchor="rb")
+        return Image.alpha_composite(self.zone_mask, overlay)
+
+
+    def _pixel_y(self, zone: int) -> int:
+        return zone * self.zone_height
+
+
+    def _render(self):
+        self.cur_zone = min(max(0, self.initial_zone), self.num_zones - 1)
+        y = self._pixel_y(self.cur_zone)
+        self.renderer.show_image(
+            self.image.crop((0, y, self.canvas_width, y + self.canvas_height)),
+            alpha_overlay=self.zone_label_overlay(),
+        )
+
+
+    def _run(self):
+        while True:
+            input = self.hw_inputs.wait_for(HardwareButtonsConstants.KEYS__LEFT_RIGHT_UP_DOWN + HardwareButtonsConstants.KEYS__ANYCLICK)
+
+            if input in HardwareButtonsConstants.KEYS__ANYCLICK:
+                return
+
+            elif input in (HardwareButtonsConstants.KEY_DOWN, HardwareButtonsConstants.KEY_RIGHT) and self.cur_zone + 1 < self.num_zones:
+                next_zone = self.cur_zone + 1
+
+            elif input in (HardwareButtonsConstants.KEY_UP, HardwareButtonsConstants.KEY_LEFT) and self.cur_zone > 0:
+                next_zone = self.cur_zone - 1
+
+            else:
+                continue
+
+            start_y, end_y = self._pixel_y(self.cur_zone), self._pixel_y(next_zone)
+            self.cur_zone = next_zone
+            with self.renderer.lock:
+                self.renderer.show_image_pan(
+                    self.image, 0, start_y, 0, end_y,
+                    rate=self.pitch,
+                    alpha_overlay=self.zone_label_overlay(),
+                )
+
+
+
+@dataclass
+class SeedTranscribeDotMapConfirmPromptScreen(ButtonListScreen):
+    def __post_init__(self):
+        self.is_bottom_list = True
+        super().__post_init__()
+
+        self.components.append(TextArea(
+            text=_("Optionally scan your transcribed Dot Map to confirm that it reads back correctly."),
+            screen_y=self.top_nav.height,
+            height=self.buttons[0].screen_y - self.top_nav.height,
+        ))

@@ -1,0 +1,163 @@
+"""Menu flows for scanning and exporting Dot Maps."""
+from base import FlowTest, FlowStep
+
+from embit import bip39
+
+from seedsigner.gui.screens.screen import RET_CODE__BACK_BUTTON
+from seedsigner.models.dot_map import decode_rows, mnemonic_to_rows, rotate_180
+from seedsigner.models.seed import Seed
+from seedsigner.models.settings import SettingsConstants
+from seedsigner.views import scan_views, seed_views
+from seedsigner.views.view import MainMenuView
+
+WORDLIST = Seed.get_wordlist()
+WORDS_24 = bip39.mnemonic_from_bytes(bytes(range(32))).split()
+WORDS_12 = ("abandon " * 11 + "about").split()
+
+
+def _scan(words, upside_down=False, corrupt=False):
+    rows = mnemonic_to_rows(words, WORDLIST)
+    if corrupt:
+        rows[3][4] ^= 1
+    if upside_down:
+        rows = rotate_180(rows)
+    return decode_rows(rows, WORDLIST)
+
+
+class TestScanMenuFlows(FlowTest):
+    def test_scan_menu_offers_seedqr_and_dot_map(self):
+        def check_buttons(view):
+            assert view.SCAN_SEEDQR.button_label == "Scan SeedQR"
+            assert view.SCAN_DOT_MAP.button_label == "Scan Dot Map"
+
+        self.run_sequence([
+            FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+            FlowStep(scan_views.ScanMenuView, before_run=check_buttons,
+                     button_data_selection=scan_views.ScanMenuView.SCAN_SEEDQR),
+            FlowStep(scan_views.ScanView),
+        ])
+
+
+    def test_scan_dot_map_loads_seed(self):
+        self.run_sequence([
+            FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+            FlowStep(scan_views.ScanMenuView, button_data_selection=scan_views.ScanMenuView.SCAN_DOT_MAP),
+            FlowStep(scan_views.ScanDotMapView, screen_return_value=_scan(WORDS_24)),
+            FlowStep(seed_views.SeedFinalizeView),
+        ])
+        assert self.controller.storage.pending_seed.mnemonic_list == WORDS_24
+
+
+    def test_scan_upside_down_dot_map_loads_seed(self):
+        self.run_sequence([
+            FlowStep(scan_views.ScanDotMapView, screen_return_value=_scan(WORDS_12, upside_down=True)),
+            FlowStep(seed_views.SeedFinalizeView),
+        ])
+        assert self.controller.storage.pending_seed.mnemonic_list == WORDS_12
+
+
+    def test_scan_dot_map_with_bad_checksum(self):
+        self.run_sequence([
+            FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+            FlowStep(scan_views.ScanMenuView, button_data_selection=scan_views.ScanMenuView.SCAN_DOT_MAP),
+            FlowStep(scan_views.ScanDotMapView, screen_return_value=_scan(WORDS_24, corrupt=True)),
+            FlowStep(scan_views.ScanDotMapInvalidView, button_data_selection=scan_views.ScanDotMapInvalidView.SCAN_AGAIN),
+            FlowStep(scan_views.ScanDotMapView, screen_return_value=_scan(WORDS_24)),
+            FlowStep(seed_views.SeedFinalizeView),
+        ])
+        assert self.controller.storage.pending_seed.mnemonic_list == WORDS_24
+
+
+    def test_scan_dot_map_back_button(self):
+        self.run_sequence([
+            FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+            FlowStep(scan_views.ScanMenuView, button_data_selection=scan_views.ScanMenuView.SCAN_DOT_MAP),
+            FlowStep(scan_views.ScanDotMapView, screen_return_value=None),
+            FlowStep(scan_views.ScanMenuView),
+        ])
+
+
+    def test_scan_dot_map_passphrase_required(self):
+        self.settings.set_value(SettingsConstants.SETTING__PASSPHRASE, SettingsConstants.OPTION__REQUIRED)
+        self.run_sequence([
+            FlowStep(scan_views.ScanDotMapView, screen_return_value=_scan(WORDS_24)),
+            FlowStep(seed_views.SeedAddPassphraseView),
+        ])
+
+
+
+class TestExportDotMapFlows(FlowTest):
+    def _load(self, words):
+        self.controller.storage.set_pending_seed(Seed(mnemonic=words))
+        self.controller.storage.finalize_pending_seed()
+
+
+    def test_backup_menu_has_export_dot_map(self):
+        self._load(WORDS_24)
+        self.run_sequence([
+            FlowStep(MainMenuView, button_data_selection=MainMenuView.SEEDS),
+            FlowStep(seed_views.SeedsMenuView, screen_return_value=0),
+            FlowStep(seed_views.SeedOptionsView, button_data_selection=seed_views.SeedOptionsView.BACKUP),
+            FlowStep(seed_views.SeedBackupView, button_data_selection=seed_views.SeedBackupView.EXPORT_DOT_MAP),
+            FlowStep(seed_views.SeedTranscribeDotMapWholeView),
+        ])
+
+
+    def test_whole_view_back_button(self):
+        self._load(WORDS_24)
+        self.run_sequence([
+            FlowStep(MainMenuView, button_data_selection=MainMenuView.SEEDS),
+            FlowStep(seed_views.SeedsMenuView, screen_return_value=0),
+            FlowStep(seed_views.SeedOptionsView, button_data_selection=seed_views.SeedOptionsView.BACKUP),
+            FlowStep(seed_views.SeedBackupView, button_data_selection=seed_views.SeedBackupView.EXPORT_DOT_MAP),
+            FlowStep(seed_views.SeedTranscribeDotMapWholeView, screen_return_value=RET_CODE__BACK_BUTTON),
+            FlowStep(seed_views.SeedBackupView),
+        ])
+
+
+    def test_transcribe_and_confirm(self):
+        self._load(WORDS_12)
+        seed = self.controller.storage.seeds[0]
+        prompt = seed_views.SeedTranscribeDotMapConfirmPromptView
+        self.run_sequence([
+            FlowStep(seed_views.SeedTranscribeDotMapWholeView, screen_return_value=0),   # "Begin Dot Map"
+            FlowStep(seed_views.SeedTranscribeDotMapZoomedInView),
+            FlowStep(prompt, button_data_selection=prompt.SCAN),
+
+            # a different (valid) seed
+            FlowStep(seed_views.SeedTranscribeDotMapConfirmScanView, screen_return_value=_scan(WORDS_24)),
+            FlowStep(seed_views.SeedTranscribeDotMapConfirmWrongSeedView),
+            FlowStep(seed_views.SeedTranscribeDotMapZoomedInView),
+
+            # a transcription mistake: checksum fails
+            FlowStep(prompt, button_data_selection=prompt.SCAN),
+            FlowStep(seed_views.SeedTranscribeDotMapConfirmScanView, screen_return_value=_scan(WORDS_12, corrupt=True)),
+            FlowStep(seed_views.SeedTranscribeDotMapConfirmInvalidView),
+            FlowStep(seed_views.SeedTranscribeDotMapZoomedInView),
+
+            # correct, even though the card was scanned upside down
+            FlowStep(prompt, button_data_selection=prompt.SCAN),
+            FlowStep(seed_views.SeedTranscribeDotMapConfirmScanView, screen_return_value=_scan(WORDS_12, upside_down=True)),
+            FlowStep(seed_views.SeedTranscribeDotMapConfirmSuccessView),
+            FlowStep(seed_views.SeedOptionsView),
+        ], initial_destination_view_args=dict(seed=seed))
+
+
+    def test_done_without_confirming(self):
+        self._load(WORDS_24)
+        prompt = seed_views.SeedTranscribeDotMapConfirmPromptView
+        self.run_sequence([
+            FlowStep(prompt, button_data_selection=prompt.DONE),
+            FlowStep(seed_views.SeedOptionsView),
+        ], initial_destination_view_args=dict(seed=self.controller.storage.seeds[0]))
+
+
+    def test_zoomed_in_view_blocks_screensaver(self):
+        self._load(WORDS_24)
+        self.run_sequence(
+            initial_destination_view_args=dict(seed=self.controller.storage.seeds[0]),
+            sequence=[
+                FlowStep(seed_views.SeedTranscribeDotMapWholeView, screen_return_value=0),
+                FlowStep(seed_views.SeedTranscribeDotMapZoomedInView, is_redirect=True),
+            ])
+        assert self.controller.is_screensaver_start_allowed == False

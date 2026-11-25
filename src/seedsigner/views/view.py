@@ -207,8 +207,8 @@ class MainMenuView(View):
             return Destination(PowerOptionsView)
 
         if button_data[selected_menu_num] == self.SCAN:
-            from seedsigner.views.scan_views import ScanView
-            return Destination(ScanView)
+            from seedsigner.views.scan_views import ScanMenuView
+            return Destination(ScanMenuView)
         
         elif button_data[selected_menu_num] == self.SEEDS:
             from seedsigner.views.seed_views import SeedsMenuView

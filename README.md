@@ -1,5 +1,14 @@
 # Build an offline, airgapped Bitcoin signing device for less than $50!
 
+> **Fork: SeedSigner + Dot Map.** This is an unofficial fork of SeedSigner
+> (based on the `dev` branch) that adds **Dot Maps**: a seed stored as a grid of
+> black/white dots, one row of 11 dots per word. *Home → Scan → Scan Dot Map*
+> reads one with the camera (and retries upside down if the checksum fails);
+> *Backup Seed → Export Dot Map* shows a seed's Dot Map for transcription.
+> See [docs/dot_map.md](docs/dot_map.md). It is not an official SeedSigner
+> release and does not match SeedSigner's published reproducible builds.
+
+
 ![Image of SeedSigners in Mini Pill Enclosures](docs/img/Mini_Pill_Main_Photo.jpg)
 
 ---------------

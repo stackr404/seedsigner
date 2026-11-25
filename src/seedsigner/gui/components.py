@@ -172,6 +172,7 @@ class GUIConstants:
 class FontAwesomeIconConstants:
     ANGLE_DOWN = "\uf107"
     ANGLE_UP = "\uf106"
+    BRAILLE = "\uf2a1"
     CAMERA = "\uf030"
     CIRCLE = "\uf111"
     DICE = "\uf522"

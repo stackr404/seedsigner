@@ -628,6 +628,7 @@ class SeedOptionsView(View):
 class SeedBackupView(View):
     VIEW_WORDS = ButtonOption("View seed words")
     EXPORT_SEEDQR = ButtonOption("Export as SeedQR")
+    EXPORT_DOT_MAP = ButtonOption("Export Dot Map")
 
     def __init__(self, seed: Seed):
         super().__init__()
@@ -635,10 +636,14 @@ class SeedBackupView(View):
     
 
     def run(self):
+        from seedsigner.models.dot_map import SUPPORTED_ROW_COUNTS
         button_data = [self.VIEW_WORDS]
 
         if self.seed.seedqr_supported:
             button_data.append(self.EXPORT_SEEDQR)
+
+        if len(self.seed.mnemonic_list) in SUPPORTED_ROW_COUNTS:
+            button_data.append(self.EXPORT_DOT_MAP)
 
         selected_menu_num = self.run_screen(
             ButtonListScreen,
@@ -655,6 +660,9 @@ class SeedBackupView(View):
 
         elif button_data[selected_menu_num] == self.EXPORT_SEEDQR:
             return Destination(SeedTranscribeSeedQRFormatView, view_args={"seed": self.seed})
+
+        elif button_data[selected_menu_num] == self.EXPORT_DOT_MAP:
+            return Destination(SeedTranscribeDotMapWholeView, view_args={"seed": self.seed})
 
 
 
@@ -1714,6 +1722,174 @@ class SeedTranscribeSeedQRConfirmSuccessView(View):
             title=_("Confirm SeedQR"),
             status_headline=_("Success!"),
             text=_("Your transcribed SeedQR successfully scanned and yielded the same seed."),
+            show_back_button=False,
+            button_data=[ButtonOption("OK")],
+        )
+
+        return Destination(SeedOptionsView, view_args={"seed": self.seed})
+
+
+
+"""****************************************************************************
+    Export Dot Map flow
+****************************************************************************"""
+def _dot_map_rows(seed: Seed):
+    from seedsigner.models.dot_map import mnemonic_to_rows
+    return mnemonic_to_rows(seed.mnemonic_list, seed.wordlist)
+
+
+
+class SeedTranscribeDotMapWholeView(View):
+    """The whole Dot Map, with "Begin Dot Map" to start transcribing."""
+    def __init__(self, seed: Seed):
+        super().__init__()
+        self.seed = seed
+
+
+    def run(self):
+        ret = self.run_screen(
+            seed_screens.SeedTranscribeDotMapWholeScreen,
+            rows=_dot_map_rows(self.seed),
+        )
+
+        if ret == RET_CODE__BACK_BUTTON:
+            return Destination(BackStackView)
+
+        return Destination(SeedTranscribeDotMapZoomedInView, view_args={"seed": self.seed})
+
+
+
+class SeedTranscribeDotMapZoomedInView(View):
+    """
+    The Dot Map enlarged a few rows at a time for transcription.
+
+    initial_zone: used by the screenshot generator to show a later zone.
+    """
+    def __init__(self, seed: Seed, initial_zone: int = 0):
+        super().__init__()
+        self.seed = seed
+        self.initial_zone = initial_zone
+        self.is_screensaver_allowed = False
+
+
+    def run(self):
+        self.run_screen(
+            seed_screens.SeedTranscribeDotMapZoomedInScreen,
+            rows=_dot_map_rows(self.seed),
+            initial_zone=self.initial_zone,
+        )
+
+        return Destination(SeedTranscribeDotMapConfirmPromptView, view_args={"seed": self.seed})
+
+
+
+class SeedTranscribeDotMapConfirmPromptView(View):
+    SCAN = ButtonOption("Confirm Dot Map", FontAwesomeIconConstants.BRAILLE)
+    DONE = ButtonOption("Done")
+
+    def __init__(self, seed: Seed):
+        super().__init__()
+        self.seed = seed
+
+
+    def run(self):
+        button_data = [self.SCAN, self.DONE]
+
+        selected_menu_option = self.run_screen(
+            seed_screens.SeedTranscribeDotMapConfirmPromptScreen,
+            title=_("Confirm Dot Map?"),
+            button_data=button_data,
+        )
+
+        if selected_menu_option == RET_CODE__BACK_BUTTON:
+            return Destination(BackStackView)
+
+        elif button_data[selected_menu_option] == self.SCAN:
+            return Destination(SeedTranscribeDotMapConfirmScanView, view_args={"seed": self.seed})
+
+        elif button_data[selected_menu_option] == self.DONE:
+            return Destination(SeedOptionsView, view_args={"seed": self.seed}, clear_history=True)
+
+
+
+class SeedTranscribeDotMapConfirmScanView(View):
+    """Scan the freshly transcribed Dot Map and check it yields the same seed."""
+    def __init__(self, seed: Seed):
+        super().__init__()
+        self.seed = seed
+
+
+    def run(self):
+        from seedsigner.gui.screens.scan_screens import DotMapScanScreen
+
+        result = self.run_screen(
+            DotMapScanScreen,
+            instructions_text=_("Scan your Dot Map"),
+            wordlist=self.seed.wordlist,
+        )
+
+        if not result:
+            # Back button: return to the prompt
+            return Destination(BackStackView, skip_current_view=False)
+
+        if not result.is_valid:
+            return Destination(SeedTranscribeDotMapConfirmInvalidView, skip_current_view=True)
+
+        if result.mnemonic != self.seed.mnemonic_list:
+            return Destination(SeedTranscribeDotMapConfirmWrongSeedView, skip_current_view=True)
+
+        return Destination(SeedTranscribeDotMapConfirmSuccessView, view_args={"seed": self.seed})
+
+
+
+class SeedTranscribeDotMapConfirmWrongSeedView(View):
+    """A valid Dot Map was scanned but it is NOT the seed just transcribed."""
+    def run(self):
+        self.run_screen(
+            DireWarningScreen,
+            title=_("Confirm Dot Map"),
+            status_headline=_("Error!"),
+            text=_("Your transcribed Dot Map does not match your original seed!"),
+            show_back_button=False,
+            button_data=[ButtonOption("Review Dot Map")],
+        )
+
+        # Skip BACK to the zoomed in transcription view
+        return Destination(BackStackView, skip_current_view=True)
+
+
+
+class SeedTranscribeDotMapConfirmInvalidView(View):
+    """A grid was read but fails the BIP-39 checksum either way up."""
+    def run(self):
+        self.run_screen(
+            DireWarningScreen,
+            title=_("Confirm Dot Map"),
+            status_headline=_("Error!"),
+            text=_("Your transcribed Dot Map has an invalid checksum. Check the dots against the screen."),
+            show_back_button=False,
+            button_data=[ButtonOption("Review Dot Map")],
+        )
+
+        # Skip BACK to the zoomed in transcription view
+        return Destination(BackStackView, skip_current_view=True)
+
+
+
+class SeedTranscribeDotMapConfirmSuccessView(View):
+    """The scanned Dot Map yielded the same seed."""
+    def __init__(self, seed: Seed):
+        super().__init__()
+        self.seed = seed
+
+
+    def run(self):
+        from seedsigner.gui.screens.screen import LargeIconStatusScreen
+        self.run_screen(
+            LargeIconStatusScreen,
+            title=_("Confirm Dot Map"),
+            status_headline=_("Success!"),
+            text=_("Your transcribed Dot Map successfully scanned and yielded the same seed."),
             show_back_button=False,
             button_data=[ButtonOption("OK")],
         )
