@@ -102,3 +102,28 @@ def test_tracker_reports_invalid_only_after_consistent_reads():
     assert t2.add(rows) is None and t2.add(rows) is None
     final = t2.add(rows)
     assert final is not None and not final.is_valid
+
+
+# Seeds whose Dot Map is ALSO a valid (different) seed when turned upside down.
+AMBIGUOUS_12 = bytes.fromhex("a4b1becbd8e5f2ff0c192633404d5a67")
+AMBIGUOUS_24 = bytes.fromhex("4bf4e374e4d7f3761fe9a024db435b4706e0ded61d0cab8cbfdce4770ab4d6a3")
+
+
+@pytest.mark.parametrize("entropy", [AMBIGUOUS_12, AMBIGUOUS_24])
+def test_valid_both_ways_up_is_flagged_not_guessed(entropy):
+    from seedsigner.models.dot_map import is_ambiguous
+    words = _words(entropy)
+    rows = mnemonic_to_rows(words, WORDLIST)
+    assert is_ambiguous(rows)
+    upright = decode_rows(rows, WORDLIST)
+    assert upright.is_valid and upright.is_ambiguous
+    assert upright.mnemonic == words and upright.upside_down_mnemonic != words
+    upside_down = decode_rows(rotate_180(rows), WORDLIST)
+    assert upside_down.is_ambiguous and upside_down.upside_down_mnemonic == words
+
+
+def test_ordinary_seeds_are_not_ambiguous():
+    from seedsigner.models.dot_map import is_ambiguous
+    rows = mnemonic_to_rows(_words(ENTROPY_24), WORDLIST)
+    assert not is_ambiguous(rows)
+    assert not decode_rows(rows, WORDLIST).is_ambiguous

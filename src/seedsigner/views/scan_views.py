@@ -300,9 +300,51 @@ class ScanDotMapView(View):
             return Destination(ScanDotMapInvalidView, view_args=dict(num_rows=result.num_words),
                                skip_current_view=True)
 
+        if result.is_ambiguous:
+            # Valid both ways up: don't guess, ask how the card was held.
+            return Destination(ScanDotMapOrientationView, view_args=dict(
+                mnemonic=result.mnemonic,
+                upside_down_mnemonic=result.upside_down_mnemonic,
+            ), skip_current_view=True)
+
         if result.was_upside_down:
             logger.info("Dot Map was read upside down; using the rotated reading")
         return load_scanned_seed(self, result.mnemonic, self.wordlist_language_code)
+
+
+
+class ScanDotMapOrientationView(View):
+    """
+    The scanned Dot Map is a valid seed both ways up (a different seed each
+    way), so the camera alone can't tell which is right.
+    """
+    def __init__(self, mnemonic: list, upside_down_mnemonic: list):
+        super().__init__()
+        self.mnemonic = mnemonic
+        self.upside_down_mnemonic = upside_down_mnemonic
+        # TRANSLATOR_NOTE: Dot Map scanned with the card held upright; {} is the first seed word, e.g. Upright: "ozone"...
+        self.UPRIGHT = ButtonOption(_("Upright: \"{}\"...").format(mnemonic[0]))
+        # TRANSLATOR_NOTE: Dot Map scanned with the card upside down; {} is the first seed word
+        self.UPSIDE_DOWN = ButtonOption(_("Upside down: \"{}\"...").format(upside_down_mnemonic[0]))
+
+
+    def run(self):
+        from seedsigner.gui.screens import WarningScreen
+
+        button_data = [self.UPRIGHT, self.UPSIDE_DOWN]
+        selected = self.run_screen(
+            WarningScreen,
+            title=_("Dot Map"),
+            status_headline=_("Which way up?"),
+            text=_("This Dot Map is a valid seed both ways up. How was the card held?"),
+            button_data=button_data,
+        )
+        if selected == RET_CODE__BACK_BUTTON:
+            return Destination(BackStackView)
+
+        wordlist_language_code = self.settings.get_value(SettingsConstants.SETTING__WORDLIST_LANGUAGE)
+        mnemonic = self.mnemonic if button_data[selected] == self.UPRIGHT else self.upside_down_mnemonic
+        return load_scanned_seed(self, mnemonic, wordlist_language_code)
 
 
 

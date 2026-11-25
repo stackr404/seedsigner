@@ -437,6 +437,7 @@ def generate_screenshots(locale):
                 ScreenshotConfig(seed_views.SeedTranscribeSeedQRConfirmSuccessView, dict(seed=seed_12)),
 
                 ScreenshotConfig(seed_views.SeedBackupView,  dict(seed=seed_24), screenshot_name="SeedBackupView_24"),
+                ScreenshotConfig(seed_views.SeedTranscribeDotMapOrientationWarningView, dict(seed=seed_12)),
                 ScreenshotConfig(seed_views.SeedTranscribeDotMapWholeView, dict(seed=seed_24), screenshot_name="SeedTranscribeDotMapWholeView_24"),
                 ScreenshotConfig(seed_views.SeedTranscribeDotMapWholeView, dict(seed=seed_12), screenshot_name="SeedTranscribeDotMapWholeView_12"),
                 ScreenshotConfig(seed_views.SeedTranscribeDotMapZoomedInView, dict(seed=seed_24), screenshot_name="SeedTranscribeDotMapZoomedInView_24_zone1"),
@@ -542,6 +543,7 @@ def generate_screenshots(locale):
                 ScreenshotConfig(scan_views.ScanInvalidQRTypeView),
                 ScreenshotConfig(scan_views.ScanDotMapInvalidView),
                 ScreenshotConfig(scan_views.ScanDotMapInvalidView, dict(num_rows=23), screenshot_name="ScanDotMapInvalidView_23_rows"),
+                ScreenshotConfig(scan_views.ScanDotMapOrientationView, dict(mnemonic=["pigeon"] * 12, upside_down_mnemonic=["unveil"] * 12)),
             ]
         }
 

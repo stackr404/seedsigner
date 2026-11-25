@@ -89,10 +89,28 @@ class DotMapDecodeResult:
     is_valid: bool                  # passes the BIP-39 checksum (either way up)
     was_upside_down: bool = False   # only the 180-degree rotation was valid
     mnemonic: Optional[List[str]] = None
+    # Set when the grid is a valid seed BOTH ways up (a different seed each way):
+    # the seed you get if the card was held upside down. The camera can't tell
+    # which is right, so the user has to say.
+    upside_down_mnemonic: Optional[List[str]] = None
 
     @property
     def num_words(self) -> int:
         return len(self.rows)
+
+    @property
+    def is_ambiguous(self) -> bool:
+        return self.upside_down_mnemonic is not None
+
+
+
+def is_ambiguous(rows: Rows) -> bool:
+    """
+    True if the grid turned upside down is ALSO a valid seed (a different one).
+    Happens for about 1 in 16 twelve-word and 1 in 256 twenty-four-word seeds.
+    """
+    flipped = rotate_180(rows)
+    return flipped != rows and checksum_is_valid(rows) and checksum_is_valid(flipped)
 
 
 
@@ -100,12 +118,17 @@ def decode_rows(rows: Rows, wordlist: List[str]) -> DotMapDecodeResult:
     """
     Check the BIP-39 checksum as read; if it fails, turn the grid upside down
     and check again (the user may be holding the card the wrong way around).
+    If BOTH ways are valid seeds, the result is marked ambiguous.
     """
     rows = [[1 if b else 0 for b in row] for row in rows]
-    if checksum_is_valid(rows):
-        return DotMapDecodeResult(rows, True, False, rows_to_mnemonic(rows, wordlist))
     flipped = rotate_180(rows)
-    if checksum_is_valid(flipped):
+    valid_as_read = checksum_is_valid(rows)
+    valid_flipped = flipped != rows and checksum_is_valid(flipped)
+    if valid_as_read:
+        return DotMapDecodeResult(
+            rows, True, False, rows_to_mnemonic(rows, wordlist),
+            upside_down_mnemonic=rows_to_mnemonic(flipped, wordlist) if valid_flipped else None)
+    if valid_flipped:
         return DotMapDecodeResult(rows, True, True, rows_to_mnemonic(flipped, wordlist))
     return DotMapDecodeResult(rows, False)
 

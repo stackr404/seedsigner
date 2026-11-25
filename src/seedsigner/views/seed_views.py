@@ -662,6 +662,9 @@ class SeedBackupView(View):
             return Destination(SeedTranscribeSeedQRFormatView, view_args={"seed": self.seed})
 
         elif button_data[selected_menu_num] == self.EXPORT_DOT_MAP:
+            from seedsigner.models.dot_map import is_ambiguous
+            if is_ambiguous(_dot_map_rows(self.seed)):
+                return Destination(SeedTranscribeDotMapOrientationWarningView, view_args={"seed": self.seed})
             return Destination(SeedTranscribeDotMapWholeView, view_args={"seed": self.seed})
 
 
@@ -1739,6 +1742,30 @@ def _dot_map_rows(seed: Seed):
 
 
 
+class SeedTranscribeDotMapOrientationWarningView(View):
+    """
+    This seed's Dot Map is also a valid (different) seed when turned upside
+    down, so the physical card must show which edge is the top.
+    """
+    def __init__(self, seed: Seed):
+        super().__init__()
+        self.seed = seed
+
+
+    def run(self):
+        selected = self.run_screen(
+            WarningScreen,
+            title=_("Dot Map"),
+            status_headline=_("Mark the top!"),
+            text=_("Upside down, this Dot Map is a different valid seed. Mark row 1 (the top) on your card."),
+            button_data=[ButtonOption("I understand")],
+        )
+        if selected == RET_CODE__BACK_BUTTON:
+            return Destination(BackStackView)
+        return Destination(SeedTranscribeDotMapWholeView, view_args={"seed": self.seed}, skip_current_view=True)
+
+
+
 class SeedTranscribeDotMapWholeView(View):
     """The whole Dot Map, with "Begin Dot Map" to start transcribing."""
     def __init__(self, seed: Seed):
@@ -1835,7 +1862,8 @@ class SeedTranscribeDotMapConfirmScanView(View):
         if not result.is_valid:
             return Destination(SeedTranscribeDotMapConfirmInvalidView, skip_current_view=True)
 
-        if result.mnemonic != self.seed.mnemonic_list:
+        # A card that is a valid seed both ways up matches if either reading does.
+        if self.seed.mnemonic_list not in (result.mnemonic, result.upside_down_mnemonic):
             return Destination(SeedTranscribeDotMapConfirmWrongSeedView, skip_current_view=True)
 
         return Destination(SeedTranscribeDotMapConfirmSuccessView, view_args={"seed": self.seed})
