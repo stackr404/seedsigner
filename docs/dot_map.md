@@ -46,6 +46,12 @@ Each read is checked against the BIP-39 checksum as seen. **If that fails,
 the grid is turned upside down and checked again**, in case the card is held
 the wrong way around. A grid that fails both ways, three times in a row,
 shows *Invalid checksum* with **Scan again**.
+A grid with a row count other than 12 or 24 (for example 23 rows, when one
+row is out of view) shows *Not a seed* instead.
+
+About 1 in 16 12-word maps and 1 in 256 24-word maps are a valid seed **both**
+ways up. For those the scanner never guesses: it shows *Which way up?* with
+the first word of each reading, and you pick how the card was held.
 
 A valid read continues like a scanned SeedQR: Finalize Seed, or the
 passphrase entry if passphrases are set to *Required*.
@@ -54,6 +60,10 @@ If the preview is upside down or sideways on your hardware, set
 **Settings → Advanced → Camera rotation**. The Dot Map scanner uses it too.
 
 ### Export Dot Map
+
+If the seed's Dot Map is also a valid seed upside down, a *Mark the top!*
+warning comes first: mark row 1 on the card so it is always scanned the
+right way up.
 
 1. **Transcribe Dots** shows the whole Dot Map, with **<** (back) at the top
    left and **Begin Dot Map** at the bottom, like *Transcribe SeedQR*.
@@ -72,7 +82,7 @@ If the preview is upside down or sideways on your hardware, set
 | `src/seedsigner/helpers/gridreader/` | grid detection in a camera frame (numpy + OpenCV), vendored unchanged from the `grid-pattern-recognition` project |
 | `src/seedsigner/gui/screens/scan_screens.py` | `DotMapScanScreen`: live preview + detection |
 | `src/seedsigner/gui/screens/seed_screens.py` | `SeedTranscribeDotMap*Screen`: whole, zoomed-in, confirm prompt |
-| `src/seedsigner/views/scan_views.py` | `ScanMenuView`, `ScanDotMapView`, `ScanDotMapInvalidView` |
+| `src/seedsigner/views/scan_views.py` | `ScanMenuView`, `ScanDotMapView`, `ScanDotMapInvalidView`, `ScanDotMapOrientationView` |
 | `src/seedsigner/views/seed_views.py` | `SeedBackupView` *Export Dot Map* and the `SeedTranscribeDotMap*View` flow |
 
 ### Dependencies

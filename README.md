@@ -1,13 +1,106 @@
+# SeedSigner + Dot Map (unofficial fork)
+
+This is an **unofficial fork** of [SeedSigner](https://github.com/SeedSigner/seedsigner),
+based on its `dev` branch (after v0.8.7). It adds **Dot Maps**: a way to
+store a BIP-39 seed as a grid of black and white dots that SeedSigner can
+read with its camera.
+
+> **Not an official SeedSigner release.** It has not been reviewed by the
+> SeedSigner project and has no signed or reproducible release images.
+> Test it with throwaway seeds before trusting it with real funds.
+
+## What is a Dot Map?
+
+Each row is one seed word, and each word takes 11 dots, so a 12-word seed is
+12 × 11 dots and a 24-word seed is 24 × 11 dots.
+The 11 dots are the word's BIP-39 wordlist index in binary, most significant
+bit on the left: **black / filled = 1**, **white / empty = 0**. Row 1 (the
+top) is word 1.
+
+```
+word 1  "zoo"     = 2047  ●●●●●●●●●●●
+word 2  "abandon" =    0  ○○○○○○○○○○○
+word 3  "about"   =    3  ○○○○○○○○○●●
+```
+
+The last row carries the BIP-39 checksum, so almost every misread or
+mistranscribed map is rejected instead of loading the wrong seed.
+
+## What this fork changes
+
+* **Home → Scan** is now a menu: **Scan SeedQR** (the regular QR scanner) or
+  **Scan Dot Map**.
+* **Scan Dot Map** shows the live camera with an outline around a detected
+  grid, then loads the seed once the same valid seed has been read twice.
+  * If the checksum fails, the grid is turned **180°** and checked again, in
+    case the card is held upside down.
+  * If a map is a valid seed **both** ways up (about 1 in 16 for 12 words,
+    1 in 256 for 24 words), it never guesses: it asks which way up the card
+    was held.
+  * A grid that is not a seed either way up shows *Invalid checksum*; a grid
+    with the wrong number of rows shows *Not a seed*.
+* **Backup Seed → Export Dot Map** shows the whole map (*Transcribe Dots*,
+  with **<** back and **Begin Dot Map**, like *Transcribe SeedQR*). Begin
+  zooms in four rows at a time so the dots can be copied onto a card,
+  then you can optionally scan the card back to confirm it. Seeds whose map is
+  also valid upside down get a "Mark the top!" warning first.
+
+Everything else is upstream SeedSigner. Full details:
+[docs/dot_map.md](docs/dot_map.md).
+
+## Requirements and limits
+
+* **Scanning needs OpenCV (`cv2`).** SeedSigner OS doesn't include it. It is
+  imported only when a Dot Map scan starts, so everything else, including
+  *Export Dot Map*, works without it. For desktop development and tests,
+  run `pip install opencv-python-headless`.
+* **Hardware: Raspberry Pi Zero 2 W or Pi 3** (the `pi02w` SeedSigner OS
+  image). The OpenCV build used for the SD card is 32-bit ARMv7 only; the
+  original Pi Zero / Zero W (ARMv6) are not supported.
+* If the camera preview is upside down or sideways, set
+  **Settings → Advanced → Camera rotation**. The Dot Map scanner uses the
+  same setting.
+
+## Running it on a SeedSigner
+
+There is no prebuilt image. SeedSigner OS keeps its whole system inside the
+kernel image, so the fork is installed on top of an official SeedSigner OS
+microSD card as an extra boot-time archive (`initramfs ... followkernel` in
+`config.txt`), together with a cross-compiled `cv2` module. A separate
+companion builder project (`seedsigner-gridscan`, not yet published) does
+this from the files of an official card:
+
+```bash
+python3 build_sdcard.py build <official SeedSigner SD files> \
+        -o dist/seedsigner-dotmap-sdcard --seedsigner-fork <this repo>
+```
+
+Copy the output folder's contents to a FAT32 microSD card. Run
+`python setup.py compile_catalog` in this repo first to include translations.
+
+## Tests
+
+```bash
+pytest                                    # full suite, including Dot Map flows
+pytest tests/test_dot_map.py tests/test_flows_dot_map.py
+pytest tests/test_dot_map_camera.py       # real OpenCV detection on test photos (skipped without OpenCV)
+```
+
+## Staying in sync with upstream
+
+```bash
+git remote add upstream https://github.com/SeedSigner/seedsigner.git
+git fetch upstream
+git rebase upstream/dev dotmap
+```
+
+---------------
+
+*The rest of this README is SeedSigner's own and describes upstream
+SeedSigner. Its official downloads, signatures and release images do **not**
+include Dot Map support.*
+
 # Build an offline, airgapped Bitcoin signing device for less than $50!
-
-> **Fork: SeedSigner + Dot Map.** This is an unofficial fork of SeedSigner
-> (based on the `dev` branch) that adds **Dot Maps**: a seed stored as a grid of
-> black/white dots, one row of 11 dots per word. *Home → Scan → Scan Dot Map*
-> reads one with the camera (and retries upside down if the checksum fails);
-> *Backup Seed → Export Dot Map* shows a seed's Dot Map for transcription.
-> See [docs/dot_map.md](docs/dot_map.md). It is not an official SeedSigner
-> release and does not match SeedSigner's published reproducible builds.
-
 
 ![Image of SeedSigners in Mini Pill Enclosures](docs/img/Mini_Pill_Main_Photo.jpg)
 
@@ -119,6 +212,10 @@ Starting with v0.7.0, the images distributed via GitHub are reproducible. This m
 Instructions to build a SeedSigner OS image (using precisely the same process that is used to create the prepared release images) have been made available. We have put a lot of thought and work into making these instructions easy to understand and follow, even for less technical users. These instructions can be found [here](https://github.com/SeedSigner/seedsigner-os/blob/main/docs/building.md).
 
 ## Downloading the Software
+
+> **Fork note:** the images below are official SeedSigner releases without Dot
+> Map support. See [Running it on a SeedSigner](#running-it-on-a-seedsigner)
+> to add this fork to a card.
 
    
 Download the current Version (0.8.7) software image that is compatible with your  Raspberry Pi Hardware. The Pi Zero 1.3 is the most common and recommended board.
