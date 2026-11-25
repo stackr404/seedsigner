@@ -17,4 +17,4 @@ def test_dot_map_camera_scan_end_to_end():
     run = subprocess.run([sys.executable, os.path.join(HERE, "dot_map_camera_check.py")],
                          capture_output=True, text=True, env=env, timeout=300)
     assert run.returncode == 0, run.stdout + run.stderr
-    assert run.stdout.count("OK ") == 8
+    assert run.stdout.count("OK ") == 11

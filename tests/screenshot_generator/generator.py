@@ -541,6 +541,7 @@ def generate_screenshots(locale):
                 ScreenshotConfig(OptionDisabledView,       dict(settings_attr=SettingsConstants.SETTING__MESSAGE_SIGNING)),
                 ScreenshotConfig(scan_views.ScanInvalidQRTypeView),
                 ScreenshotConfig(scan_views.ScanDotMapInvalidView),
+                ScreenshotConfig(scan_views.ScanDotMapInvalidView, dict(num_rows=23), screenshot_name="ScanDotMapInvalidView_23_rows"),
             ]
         }
 

@@ -68,6 +68,21 @@ class TestScanMenuFlows(FlowTest):
         assert self.controller.storage.pending_seed.mnemonic_list == WORDS_24
 
 
+    def test_scan_23_row_grid_is_not_a_seed(self):
+        rows = mnemonic_to_rows(WORDS_24, WORDLIST)[:23]
+        seen = []
+        self.run_sequence([
+            FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),
+            FlowStep(scan_views.ScanMenuView, button_data_selection=scan_views.ScanMenuView.SCAN_DOT_MAP),
+            FlowStep(scan_views.ScanDotMapView, screen_return_value=decode_rows(rows, WORDLIST)),
+            FlowStep(scan_views.ScanDotMapInvalidView, before_run=lambda view: seen.append(view.num_rows),
+                     button_data_selection=scan_views.ScanDotMapInvalidView.SCAN_AGAIN),
+            FlowStep(scan_views.ScanDotMapView, screen_return_value=_scan(WORDS_24)),
+            FlowStep(seed_views.SeedFinalizeView),
+        ])
+        assert seen == [23]
+
+
     def test_scan_dot_map_back_button(self):
         self.run_sequence([
             FlowStep(MainMenuView, button_data_selection=MainMenuView.SCAN),

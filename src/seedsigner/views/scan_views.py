@@ -297,7 +297,8 @@ class ScanDotMapView(View):
             return Destination(BackStackView)
 
         if not result.is_valid:
-            return Destination(ScanDotMapInvalidView, skip_current_view=True)
+            return Destination(ScanDotMapInvalidView, view_args=dict(num_rows=result.num_words),
+                               skip_current_view=True)
 
         if result.was_upside_down:
             logger.info("Dot Map was read upside down; using the rotated reading")
@@ -306,17 +307,34 @@ class ScanDotMapView(View):
 
 
 class ScanDotMapInvalidView(View):
-    """A grid was read consistently but fails the BIP-39 checksum either way up."""
+    """
+    A grid was read consistently but is not a seed: it fails the BIP-39
+    checksum either way up, or it doesn't have 12 or 24 rows.
+    """
     SCAN_AGAIN = ButtonOption("Scan again")
+
+    def __init__(self, num_rows: int = 24):
+        super().__init__()
+        self.num_rows = num_rows
+
 
     def run(self):
         from seedsigner.gui.screens import WarningScreen
+        from seedsigner.models.dot_map import SUPPORTED_ROW_COUNTS
+
+        if self.num_rows in SUPPORTED_ROW_COUNTS:
+            headline = _("Invalid checksum")
+            text = _("These dots are not a valid seed, either way up. Check them and scan again.")
+        else:
+            headline = _("Not a seed")
+            # TRANSLATOR_NOTE: A Dot Map with the wrong number of rows was scanned, e.g. "Found 23 rows. ..."
+            text = _("Found {} rows. A seed's Dot Map has 12 or 24 rows.").format(self.num_rows)
 
         selected = self.run_screen(
             WarningScreen,
             title=_("Dot Map"),
-            status_headline=_("Invalid checksum"),
-            text=_("These dots are not a valid seed, either way up. Check them and scan again."),
+            status_headline=headline,
+            text=text,
             button_data=[self.SCAN_AGAIN],
         )
         if selected == RET_CODE__BACK_BUTTON:

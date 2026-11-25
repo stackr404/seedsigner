@@ -23,7 +23,7 @@ import numpy as np
 from embit import bip39
 from PIL import Image, ImageDraw
 
-from seedsigner.gui.screens.scan_screens import (DotMapOverlay, DotMapScanScreen,
+from seedsigner.gui.screens.scan_screens import (DotMapDetector, DotMapOverlay, DotMapScanScreen,
                                                   render_dot_map_preview, upright_frame)
 from seedsigner.models.dot_map import mnemonic_to_rows
 from seedsigner.models.seed import Seed
@@ -72,51 +72,61 @@ def as_camera_frame(upright_rgb: np.ndarray, rotation: int) -> np.ndarray:
 
 
 class FakeCamera:
-    def __init__(self, frames, camera_rotation=0):
+    def __init__(self, frames, camera_rotation=0, loop=False):
         self.frames = list(frames)
+        self.loop = loop
         self._camera_rotation = camera_rotation
         self._video_stream = object()
         self.stopped = False
 
     def read_video_stream(self, as_image=False):
         # A new array object per frame, like PiVideoStream
-        return self.frames.pop(0).copy() if self.frames else None
+        if not self.frames:
+            return None
+        frame = self.frames.pop(0)
+        if self.loop:
+            self.frames.append(frame)
+        return frame.copy()
 
     def stop_video_stream_mode(self):
         self.stopped = True
+        self._video_stream = None
 
 
 def scan(frames, camera_rotation=0):
+    """Feed frames to the detector until it decides (or the frames run out)."""
+    overlay = DotMapOverlay()
+    detector = DotMapDetector(WORDLIST, overlay, 90 + camera_rotation)
+    for frame in frames:
+        decision = detector.process(frame)
+        if decision is not None:
+            return decision, overlay
+    return "no decision", overlay
+
+
+def threaded_screen(frames, back_after=None, slow_detection=0.0):
+    """
+    Run the real DotMapScanScreen._run() with its detection thread, a fake
+    camera and fake buttons. `back_after`: seconds until "back" is held.
+    """
     screen = DotMapScanScreen.__new__(DotMapScanScreen)
-    screen.camera = FakeCamera(frames, camera_rotation)
-    screen.hw_inputs = MagicMock()
-    screen.hw_inputs.check_for_low.return_value = False
-    screen.wordlist = WORDLIST
-    screen.row_counts = (24, 12)
+    screen.camera = FakeCamera(frames, loop=True)
     screen.overlay = DotMapOverlay()
-    result = screen._run_until_frames_used()
-    assert screen.camera.stopped, "camera not stopped"
-    return result, screen
-
-
-def _run_until_frames_used(self):
-    """_run(), but give up when the fake camera runs out of frames."""
-    cam = self.camera
-    original = cam.read_video_stream
-
-    def read(as_image=False):
-        frame = original(as_image)
-        if frame is None:
-            raise StopIteration
-        return frame
-    cam.read_video_stream = read
-    try:
-        return self._run()
-    except StopIteration:
-        return "no decision"
-
-
-DotMapScanScreen._run_until_frames_used = _run_until_frames_used
+    detector = DotMapDetector(WORDLIST, screen.overlay, 90)
+    if slow_detection:
+        real = detector.process
+        def slow(frame):
+            time.sleep(slow_detection)
+            return real(frame)
+        detector.process = slow
+    screen.detection_thread = DotMapScanScreen.DetectionThread(camera=screen.camera, detector=detector)
+    start = time.time()
+    screen.hw_inputs = MagicMock()
+    screen.hw_inputs.check_for_low.side_effect = (
+        lambda key: back_after is not None and time.time() - start > back_after)
+    screen.detection_thread.start()
+    result = screen._run()
+    return result, time.time() - start, screen
 
 
 def check(name, cond):
@@ -126,18 +136,22 @@ def check(name, cond):
     print(f"OK {name}")
 
 
+import time
+
+
 def main():
     words24 = bip39.mnemonic_from_bytes(bytes(range(32))).split()
     words12 = bip39.mnemonic_from_bytes(bytes(range(100, 116))).split()
     rows24, rows12 = mnemonic_to_rows(words24, WORDLIST), mnemonic_to_rows(words12, WORDLIST)
 
-    for rot in (0, 180):  # SeedSigner's camera rotation setting
+    for rot in (0, 180):
         frames = [as_camera_frame(card_photo(rows24, i), 90 + rot) for i in range(4)]
-        result, screen = scan(frames, camera_rotation=rot)
+        result, overlay = scan(frames, camera_rotation=rot)
         check(f"24 words, camera rotation {rot}",
               result != "no decision" and result.is_valid and result.mnemonic == words24
               and not result.was_upside_down)
-        check(f"outline drawn (rotation {rot})", screen.overlay.corners is not None)
+        check(f"outline and status drawn (rotation {rot})",
+              overlay.corners is not None and "24 rows" in (overlay.detail or ""))
 
     frames = [as_camera_frame(card_photo(rows12, 10 + i, upside_down=True), 90) for i in range(4)]
     result, _ = scan(frames)
@@ -148,11 +162,30 @@ def main():
     bad[7][2] ^= 1
     frames = [as_camera_frame(card_photo(bad, 20 + i), 90) for i in range(5)]
     result, _ = scan(frames)
-    check("invalid checksum reported", result != "no decision" and not result.is_valid)
+    check("invalid checksum reported", result != "no decision" and not result.is_valid
+          and result.num_words == 24)
+
+    rows23 = rows24[:23]
+    frames = [as_camera_frame(card_photo(rows23, 30 + i), 90) for i in range(5)]
+    result, overlay = scan(frames)
+    check("23-row grid reported as not a seed", result != "no decision" and not result.is_valid
+          and result.num_words == 23)
 
     blank = np.full((640, 480, 3), 120, np.uint8)
-    result, screen = scan([as_camera_frame(blank, 90)] * 3)
-    check("no grid, no decision", result == "no decision" and screen.overlay.corners is None)
+    result, overlay = scan([as_camera_frame(blank, 90)] * 3)
+    check("no grid, no decision", result == "no decision" and overlay.corners is None
+          and "no grid" in overlay.detail)
+
+    # The real screen loop with its detection thread
+    frames = [as_camera_frame(card_photo(rows24, 40 + i), 90) for i in range(3)]
+    result, secs, screen = threaded_screen(frames)
+    check("threaded scan returns the seed", result is not None and result.mnemonic == words24
+          and screen.camera.stopped)
+
+    result, secs, screen = threaded_screen([as_camera_frame(blank, 90)], back_after=0.3,
+                                           slow_detection=3.0)
+    check(f"back works during a slow detection ({secs:.2f} s)", result is None and secs < 0.8
+          and screen.camera.stopped)
 
     preview = render_dot_map_preview(Image.fromarray(card_photo(rows24, 3)),
                                      DotMapOverlay(corners=[(10, 10), (400, 10), (400, 600), (10, 600)],

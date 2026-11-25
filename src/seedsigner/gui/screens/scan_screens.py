@@ -1,3 +1,4 @@
+import logging
 import time
 
 from dataclasses import dataclass
@@ -10,6 +11,8 @@ from seedsigner.models.decode_qr import DecodeQR
 from seedsigner.models.threads import BaseThread, ThreadsafeCounter
 
 from .screen import BaseScreen
+
+logger = logging.getLogger(__name__)
 
 
 
@@ -291,6 +294,7 @@ class DotMapOverlay:
     frame_size: tuple = None    # (width, height) of the upright frame
     status: str = None          # None = show the instructions
     color: str = None
+    detail: str = None          # small diagnostic line at the top of the screen
 
 
 
@@ -298,7 +302,7 @@ def render_dot_map_preview(frame: Image.Image, overlay: DotMapOverlay, canvas_wi
                            canvas_height: int, instructions_text: str) -> Image.Image:
     """
     The whole camera frame scaled to fit the screen (so the user sees exactly
-    what is being read), the detected grid outline, and a status line.
+    what is being read), the detected grid outline, and status lines.
     """
     scale = min(canvas_width / frame.width, canvas_height / frame.height)
     w, h = max(1, int(frame.width * scale)), max(1, int(frame.height * scale))
@@ -320,7 +324,82 @@ def render_dot_map_preview(frame: Image.Image, overlay: DotMapOverlay, canvas_wi
     draw.text((xy[0] + 2, xy[1] + 2), text, fill="black", font=font, anchor="ms")
     draw.text(xy, text, fill=overlay.color if overlay.status else GUIConstants.BODY_FONT_COLOR,
               font=font, anchor="ms")
+
+    if overlay.detail:
+        small = Fonts.get_font(GUIConstants.get_body_font_name(), GUIConstants.get_body_font_size() - 2)
+        draw.rectangle((0, 0, canvas_width, GUIConstants.get_body_font_size() + 4), fill="black")
+        draw.text((int(canvas_width / 2), 2), overlay.detail, fill=GUIConstants.BODY_FONT_COLOR,
+                  font=small, anchor="mt")
     return canvas
+
+
+
+class DotMapDetector:
+    """
+    Turns camera frames into a Dot Map decision (see `DotMapScanTracker`) and
+    keeps the preview overlay up to date. Needs numpy + OpenCV.
+
+    Grids of 23 rows are looked for too, even though they can't be a BIP-39
+    seed, so that the user is told why such a grid is not accepted instead of
+    seeing nothing happen.
+    """
+    DETECT_ROWS = (24, 23, 12)
+
+    def __init__(self, wordlist: list, overlay: DotMapOverlay, rotation: int):
+        from seedsigner.helpers.gridreader import DetectorConfig
+        from seedsigner.models.dot_map import DotMapScanTracker
+        self.config = DetectorConfig(rows=self.DETECT_ROWS)
+        self.tracker = DotMapScanTracker(wordlist=wordlist)
+        self.overlay = overlay
+        self.rotation = rotation
+        self.frames = 0
+        self.last_ms = 0.0
+
+
+    def process(self, frame):
+        """One camera frame (RGB ndarray, as delivered). Returns a decision or None."""
+        import numpy as np
+        from seedsigner.helpers.gridreader import detect_grid
+
+        start = time.time()
+        gray = np.asarray(upright_frame(frame, self.rotation).convert("L"))
+        grid = detect_grid(gray, self.config)
+        self.frames += 1
+        self.last_ms = (time.time() - start) * 1000
+        decision = self.tracker.add(grid.bits.tolist() if grid is not None else None)
+        self._update_overlay(grid, gray.shape)
+        return decision
+
+
+    def _update_overlay(self, grid, frame_shape):
+        timing = f"{self.last_ms / 1000:.1f}s"
+        if grid is None:
+            self.overlay.corners = None
+            self.overlay.status = None
+            self.overlay.detail = _("no grid") + f" · {timing}"
+            return
+        import numpy as np
+        rows, cols = grid.bits.shape
+        pts = np.array([[-0.5, -0.5, 1], [cols - 0.5, -0.5, 1],
+                        [cols - 0.5, rows - 0.5, 1], [-0.5, rows - 0.5, 1]])
+        q = pts @ grid.homography.T
+        corners = [(float(x / w), float(y / w)) for x, y, w in q]
+        last = self.tracker.last
+        if last is not None and last.is_valid:
+            color, status = GUIConstants.SUCCESS_COLOR, _("Hold steady")
+            note = _("seed OK")
+            needed = self.tracker.valid_reads
+        else:
+            color, status = GUIConstants.WARNING_COLOR, _("Checking dot map")
+            from seedsigner.models.dot_map import SUPPORTED_ROW_COUNTS
+            note = _("checksum bad") if rows in SUPPORTED_ROW_COUNTS else _("not a seed")
+            needed = self.tracker.invalid_reads
+        self.overlay.frame_size = (frame_shape[1], frame_shape[0])
+        self.overlay.corners = corners
+        self.overlay.color = color
+        self.overlay.status = status
+        # TRANSLATOR_NOTE: Dot Map scan status, e.g. "24 rows: checksum bad 2/3 · 0.6s"
+        self.overlay.detail = _("{} rows").format(rows) + f": {note} {min(self.tracker.streak, needed)}/{needed} · {timing}"
 
 
 
@@ -330,26 +409,23 @@ class DotMapScanScreen(BaseScreen):
     Live camera preview that reads a Dot Map (a grid of black/white dots, one
     row per BIP-39 word).
 
-    The grid is located with `seedsigner.helpers.gridreader` (numpy + OpenCV,
-    imported only here). Each read is checked against the BIP-39 checksum, as
-    read and then turned upside down (see `DotMapScanTracker`).
+    Three threads: the camera (PiVideoStream), the live preview, and grid
+    detection (a few hundred ms per frame on a Pi Zero 2). The screen's own
+    loop only watches the buttons, so "back" responds immediately.
 
     Returns a `DotMapDecodeResult` (valid, or invalid when the checksum fails
     either way up), or None if the user pressed back.
     """
     instructions_text: str = None
     wordlist: list = None
-    row_counts: tuple = None
     resolution: tuple[int,int] = (640, 480)
     framerate: int = 8
 
     def __post_init__(self):
         from seedsigner.hardware.camera import Camera
-        from seedsigner.models.dot_map import SUPPORTED_ROW_COUNTS
 
         super().__post_init__()
         self.instructions_text = "< " + _("back") + "  |  " + _(self.instructions_text)
-        self.row_counts = self.row_counts or SUPPORTED_ROW_COUNTS
         self.overlay = DotMapOverlay()
 
         self.camera = Camera.get_instance()
@@ -360,6 +436,11 @@ class DotMapScanScreen(BaseScreen):
             overlay=self.overlay,
             instructions_text=self.instructions_text,
         ))
+        self.detection_thread = DotMapScanScreen.DetectionThread(
+            camera=self.camera,
+            detector=DotMapDetector(self.wordlist, self.overlay, self.rotation),
+        )
+        self.threads.append(self.detection_thread)
 
 
     @property
@@ -381,11 +462,11 @@ class DotMapScanScreen(BaseScreen):
         def run(self):
             last = None
             while self.keep_running:
+                if self.camera._video_stream is None:
+                    break
                 frame = self.camera.read_video_stream()
                 if frame is None or frame is last:
                     time.sleep(0.02)
-                    if self.camera._video_stream is None:
-                        break
                     continue
                 last = frame
                 rotation = 90 + (self.camera._camera_rotation or 0)
@@ -397,52 +478,48 @@ class DotMapScanScreen(BaseScreen):
                     self.renderer.show_image(image, show_direct=True)
 
 
-    def _run(self):
-        import numpy as np
-        from seedsigner.hardware.buttons import HardwareButtonsConstants
-        from seedsigner.helpers.gridreader import DetectorConfig, detect_grid
-        from seedsigner.models.dot_map import DotMapScanTracker
+    class DetectionThread(BaseThread):
+        def __init__(self, camera, detector: DotMapDetector):
+            self.camera = camera
+            self.detector = detector
+            self.decision = None
+            self.error = None
+            super().__init__()
 
-        config = DetectorConfig(rows=tuple(self.row_counts))
-        tracker = DotMapScanTracker(wordlist=self.wordlist)
-        last = None
+
+        def run(self):
+            last = None
+            try:
+                while self.keep_running and self.decision is None:
+                    if self.camera._video_stream is None:
+                        break
+                    frame = self.camera.read_video_stream()
+                    if frame is None or frame is last:
+                        time.sleep(0.02)
+                        continue
+                    last = frame
+                    self.decision = self.detector.process(frame)
+            except Exception as e:
+                import traceback
+                logger.error(traceback.format_exc())
+                self.error = e
+
+
+    def _run(self):
+        from seedsigner.hardware.buttons import HardwareButtonsConstants
+
         try:
             while True:
+                # Poll often: SeedSigner reads the current button state, so a short
+                # press is only seen if we look while it is held down.
                 if (self.hw_inputs.check_for_low(HardwareButtonsConstants.KEY_RIGHT)
                         or self.hw_inputs.check_for_low(HardwareButtonsConstants.KEY_LEFT)):
                     return None
-
-                frame = self.camera.read_video_stream()
-                if frame is None or frame is last:
-                    time.sleep(0.02)
-                    continue
-                last = frame
-                gray = np.asarray(upright_frame(frame, self.rotation).convert("L"))
-                grid = detect_grid(gray, config)
-                decision = tracker.add(grid.bits.tolist() if grid is not None else None)
-                self._update_overlay(grid, gray.shape, tracker)
-                if decision is not None:
-                    return decision
+                if self.detection_thread.error is not None:
+                    raise self.detection_thread.error
+                if self.detection_thread.decision is not None:
+                    return self.detection_thread.decision
+                time.sleep(0.02)
         finally:
+            self.detection_thread.stop()
             self.camera.stop_video_stream_mode()
-
-
-    def _update_overlay(self, grid, frame_shape, tracker):
-        if grid is None:
-            self.overlay.corners = None
-            self.overlay.status = None
-            return
-        import numpy as np
-        rows, cols = grid.bits.shape
-        pts = np.array([[-0.5, -0.5, 1], [cols - 0.5, -0.5, 1],
-                        [cols - 0.5, rows - 0.5, 1], [-0.5, rows - 0.5, 1]])
-        q = pts @ grid.homography.T
-        corners = [(float(x / w), float(y / w)) for x, y, w in q]
-        if tracker.last is not None and tracker.last.is_valid:
-            color, status = GUIConstants.SUCCESS_COLOR, _("Hold steady")
-        else:
-            color, status = GUIConstants.WARNING_COLOR, _("Checking dot map")
-        self.overlay.frame_size = (frame_shape[1], frame_shape[0])
-        self.overlay.corners = corners
-        self.overlay.color = color
-        self.overlay.status = status
