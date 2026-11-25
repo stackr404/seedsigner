@@ -85,6 +85,22 @@ OpenCV.
 * SeedSigner OS has no OpenCV. The `seedsigner-gridscan` project builds a
   `cv2` module for it (Python 3.12, armv7, NumPy 1.25).
 
+### Running it on a SeedSigner
+
+SeedSigner OS keeps its system inside the kernel image, so the fork is added as
+an extra boot-time archive with the `seedsigner-gridscan` builder. That builder
+also supplies OpenCV:
+
+```bash
+cd ../seedsigner-gridscan
+python3 build_sdcard.py build <SeedSigner SD files> -o dist/seedsigner-dotmap-sdcard \
+        --seedsigner-fork ../seedsigner-dotmap
+```
+
+Copy the folder's contents to a FAT32 microSD card. To include the
+non-English translations, run `python setup.py compile_catalog` in this
+repository before building.
+
 ### Tests
 
 ```bash
